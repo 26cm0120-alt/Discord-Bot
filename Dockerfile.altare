@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+
 FROM node:24.17.0-bookworm-slim AS bot-app
 
 ENV NODE_ENV=production
@@ -10,18 +12,92 @@ RUN npm ci --omit=dev
 COPY src ./src
 COPY assets ./assets
 
-# cpu-0.26.2のベースはUbuntu 24.04。bookworm由来のNode（glibc 2.36）を
-# コピーして動かすため、glibcの互換性を保てるこのタグを使う。
-FROM voicevox/voicevox_engine:cpu-0.26.2
+FROM voicevox/voicevox_engine:cpu-0.26.2 AS voicevox-source
 
+FROM voicevox-source AS voicevox-parts
+
+WORKDIR /
+
+# 280 MiBを上限に、VOICEVOX Engineのファイルをサイズ順に12グループへ分ける。
+RUN bash -euo pipefail <<'BASH'
+group_count=12
+group_limit=$((280 * 1024 * 1024))
+group_sizes=()
+
+mkdir -p /tmp/voicevox-groups
+for ((i = 0; i < group_count; i++)); do
+    group_sizes[i]=0
+    group=$(printf '%02d' "$i")
+    mkdir -p "/parts/$group"
+done
+
+find opt/voicevox_engine \( -type d -o -type l \) -print0 \
+    | tar --null --no-recursion -T - -cf /tmp/voicevox-groups/metadata.tar
+for ((i = 0; i < group_count; i++)); do
+    group=$(printf '%02d' "$i")
+    tar -C "/parts/$group" -xpf /tmp/voicevox-groups/metadata.tar
+done
+
+find opt/voicevox_engine -type f -printf '%s\t%p\0' \
+    | sort -z -t "$(printf '\t')" -k1,1nr \
+    > /tmp/voicevox-groups/files
+
+while IFS= read -r -d '' record; do
+    size=${record%%$'\t'*}
+    path=${record#*$'\t'}
+    if ((size > group_limit)); then
+        printf 'VOICEVOXファイルが分割上限を超えています: %s (%s bytes)\n' "$path" "$size" >&2
+        exit 1
+    fi
+
+    placed=0
+    for ((i = 0; i < group_count; i++)); do
+        if ((group_sizes[i] + size <= group_limit)); then
+            group=$(printf '%02d' "$i")
+            printf '%s\0' "$path" \
+                | tar --null --no-recursion -T - -cpf - \
+                | tar -C "/parts/$group" -xpf -
+            group_sizes[i]=$((group_sizes[i] + size))
+            placed=1
+            break
+        fi
+    done
+    if ((placed != 1)); then
+        printf 'VOICEVOX Engineのファイルを12グループ内に配置できませんでした。\n' >&2
+        exit 1
+    fi
+done < /tmp/voicevox-groups/files
+BASH
+
+# 公式cpu-0.26.2のビルド設定が指定するUbuntu 24.04を使う。
+FROM ubuntu:24.04 AS runtime
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gosu \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home user
+
+COPY --from=voicevox-source /entrypoint.sh /entrypoint.sh
 COPY --from=bot-app /usr/local/bin/node /usr/local/bin/node
-COPY --from=bot-app /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 COPY --from=bot-app /app /app
+COPY --from=voicevox-parts /parts/00/ /
+COPY --from=voicevox-parts /parts/01/ /
+COPY --from=voicevox-parts /parts/02/ /
+COPY --from=voicevox-parts /parts/03/ /
+COPY --from=voicevox-parts /parts/04/ /
+COPY --from=voicevox-parts /parts/05/ /
+COPY --from=voicevox-parts /parts/06/ /
+COPY --from=voicevox-parts /parts/07/ /
+COPY --from=voicevox-parts /parts/08/ /
+COPY --from=voicevox-parts /parts/09/ /
+COPY --from=voicevox-parts /parts/10/ /
+COPY --from=voicevox-parts /parts/11/ /
 COPY docker/altare-entrypoint.sh /usr/local/bin/altare-entrypoint.sh
 
-RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
-    && mkdir -p /data \
+RUN mkdir -p /data \
     && chown user:user /data \
     && chmod 755 /usr/local/bin/altare-entrypoint.sh
 
