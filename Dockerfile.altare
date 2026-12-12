@@ -106,6 +106,7 @@ WORKDIR /app
 ENV NODE_ENV=production \
     VOICEVOX_URL=http://127.0.0.1:50021 \
     BOT_SETTINGS_PATH=/data/.bot-settings.json \
+    VOICE_CLIPS_LOCAL_PATH=/data/voice-clips.local.json \
     VV_HOST=127.0.0.1
 
 ENTRYPOINT ["/usr/local/bin/altare-entrypoint.sh"]

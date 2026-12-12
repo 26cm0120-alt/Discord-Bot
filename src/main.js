@@ -189,7 +189,8 @@ const gptSovitsTts = new GptSovitsClient({
 });
 const player = createAudioPlayer();
 const voiceClipsPath = resolve(process.cwd(), "assets", "voice-clips.json");
-const localVoiceClipsPath = resolve(process.cwd(), "assets", "voice-clips.local.json");
+// 内蔵音声の読み込み先。Altareでは /data 配下のファイルを環境変数で指定する。
+const localVoiceClipsPath = resolve(process.env.VOICE_CLIPS_LOCAL_PATH || "assets/voice-clips.local.json");
 let voiceClips = { join: null, leave: null, like: null, stop: null, phrase: [], clean: null, dislike: null, hide: null, pumpkin: null, ubw: null, cumulo: null };
 try {
   const encodedClips = JSON.parse(readFileSync(voiceClipsPath, "utf8"));
