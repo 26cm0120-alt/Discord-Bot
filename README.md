@@ -4,7 +4,7 @@
 
 ## 概要
 
-Node.js の Bot、VOICEVOX Engine、必要に応じて GPT-SoVITS を Windows PC 上で動かす構成です。各APIは localhost にバインドし、外部へ公開しません。メッセージ本文はログやDBに保存せず、受信から合成・再生開始までの時間だけを記録します。
+Node.js の Bot と VOICEVOX Engine を、Altare（無料枠）の1アプリに同居させて動かす構成です。本番は Altare（シンガポール）で稼働中で、Windows PC での直接起動は開発・検証用です。Altare では GPT-SoVITS は使えず、VOICEVOX 固定です。各APIは localhost にバインドし、外部へ公開しません。メッセージ本文はログやDBに保存せず、受信から合成・再生開始までの時間だけを記録します。
 
 「遅延ゼロ」は保証できません。Discordの音声経路、回線、マシン負荷、VOICEVOXの合成時間に左右されるためです。この実装では `/queue` と標準出力の計測値で、待ち時間を分解して確認します。
 
@@ -22,7 +22,7 @@ VCへの参加・退出時の案内の様子は、ポートフォリオページ
 - **読み上げ（TTS）**：VOICEVOX Engine（localhost:50021）。任意で GPT-SoVITS（localhost:9880）に切り替えでき、参照音声による合成も使えます
 - **音声認識（STT）**：ローカルの faster-whisper。既定では無効で、オプトインしたときだけ発話キーワード検出に使います
 - **設定とデータ**：秘密情報は `.env`、運用データ（辞書・誕生日・募集記録など）は `.bot-settings.json` に分けて保存し、どちらもGit管理外です
-- **実行形態**：本番は Windows PC で直接起動。Docker Compose（Bot＋VOICEVOX）の構成と、GitHub Actions によるテスト＋イメージビルドのCIも用意しています
+- **実行形態**：本番は Altare（無料枠、シンガポール）の Docker イメージとして稼働。VOICEVOX Engine を同居させた1アプリ構成で、GitHub Actions によるテスト＋イメージビルドのCIで GHCR へ公開しています。Windows PC での直接起動と Docker Compose（Bot＋VOICEVOX）の構成は、開発・検証用に残しています。Altare では GPT-SoVITS は使えません（VOICEVOX 固定）。
 
 ## 開発環境
 
@@ -88,7 +88,7 @@ VOICEVOX Windows版を使います。まずはCPU版で起動を確認し、必�
 
 ## セットアップ
 
-この方法なら、VOICEVOXのWindows版とNode.jsを直接起動できます。
+以下は Windows PC でのローカル開発・検証用の手順です。本番は Altare へ Docker イメージをデプロイして稼働させています。この方法なら、VOICEVOXのWindows版とNode.jsを直接起動できます。
 
 1. Node.js 24.17以上とVOICEVOX Windows版をインストールします。VOICEVOXはCPU版から始めます。
 2. VOICEVOXを起動し、EngineのAPIドキュメント `http://127.0.0.1:50021/docs` が開くことを確認します。
