@@ -47,10 +47,12 @@ export function createWeeklyTopicScheduler({ post, save, onPosted, onError, nowM
           if (previousAttempt !== undefined && nowMs() - previousAttempt < 60_000) continue;
           retryAt.set(schedule.channelId, nowMs());
           const index = Number.isInteger(schedule.topicIndex) && schedule.topicIndex >= 0 ? schedule.topicIndex : 0;
+          const fixed = Number.isInteger(schedule.fixedTopicIndex) && schedule.fixedTopicIndex >= 0;
+          const selectedIndex = fixed ? schedule.fixedTopicIndex : index;
           try {
-            await post(schedule.channelId, topics[index % topics.length]);
+            await post(schedule.channelId, topics[selectedIndex % topics.length]);
             schedule.lastPostedDate = today;
-            schedule.topicIndex = (index + 1) % topics.length;
+            if (!fixed) schedule.topicIndex = (index + 1) % topics.length;
             save();
             retryAt.delete(schedule.channelId);
             onPosted?.(schedule.channelId, today);
