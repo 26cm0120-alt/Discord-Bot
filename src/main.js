@@ -40,6 +40,7 @@ import { splitTextByLanguage } from "./language-segments.js";
 import { formatEndpointStatus, probeEndpoint } from "./engine-health.js";
 import { loadSettings, saveSettings } from "./settings-store.js";
 import { attachLegacyTopicAccessors, migrateCommunityTopics } from "./community-topics.js";
+import { createWeeklyTopicScheduler } from "./weekly-topic-scheduler.js";
 import { buildSpeechSegments } from "./sound-cues.js";
 
 const config = {
@@ -1160,22 +1161,12 @@ function getJstDateTimeParts() {
   return { year: Number(values.year), month: Number(values.month), day: Number(values.day), hour: Number(values.hour), weekday };
 }
 
-const weeklyTopicRetryAt = { value: 0 };
-async function announceWeeklyTopicIfDue() {
-  const settings = guildSettings.community;
-  if (!settings.topicChannelId) return;
-  const now = getJstDateTimeParts();
-  const today = `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
-  if (now.weekday !== settings.topicDay || now.hour < settings.topicHour || settings.topicLastPostedDate === today
-    || Date.now() - weeklyTopicRetryAt.value < 60_000) return;
-  weeklyTopicRetryAt.value = Date.now();
-  try {
-    const channel = await client.channels.fetch(settings.topicChannelId);
+const weeklyTopicScheduler = createWeeklyTopicScheduler({
+  post: async (channelId, topic) => {
+    const channel = await client.channels.fetch(channelId);
     if (!channel?.isTextBased() || channel.guildId !== config.guildId) {
-      throw new Error(`話題の投稿先が見つからないか、対象サーバー外です: ${settings.topicChannelId}`);
+      throw new Error(`話題の投稿先が見つからないか、対象サーバー外です: ${channelId}`);
     }
-    const topicList = settings.customTopics.length ? settings.customTopics : weeklyTopics;
-    const topic = topicList[settings.topicIndex % topicList.length];
     await channel.send({
       embeds: [new EmbedBuilder()
         .setTitle("今週のゲーム話題")
@@ -1184,13 +1175,14 @@ async function announceWeeklyTopicIfDue() {
         .setFooter({ text: "答えやすい範囲でどうぞ。返信で気軽に話してください。" })],
       allowedMentions: { parse: [] },
     });
-    settings.topicLastPostedDate = today;
-    settings.topicIndex = (settings.topicIndex + 1) % topicList.length;
-    saveGuildSettings();
-    console.info(JSON.stringify({ event: "weekly_topic_posted", date: today, channelId: settings.topicChannelId }));
-  } catch (error) {
-    console.error("今週のゲーム話題を投稿できませんでした:", error.message);
-  }
+  },
+  save: saveGuildSettings,
+  onPosted: (channelId, date) => console.info(JSON.stringify({ event: "weekly_topic_posted", date, channelId })),
+  onError: (error) => console.error("今週のゲーム話題を投稿できませんでした:", error.message),
+});
+
+async function announceWeeklyTopicIfDue() {
+  await weeklyTopicScheduler.run(guildSettings.community, getJstDateTimeParts(), weeklyTopics);
 }
 
 function pruneRecruitments() {
@@ -1683,15 +1675,16 @@ client.on(Events.InteractionCreate, async (interaction) => {
         }
         const topicDay = interaction.options.getInteger("day", true);
         const topicHour = interaction.options.getInteger("hour", true);
-        const topicSettingsChanged = guildSettings.community.topicChannelId !== channel.id
+        const topicChannelChanged = guildSettings.community.topicChannelId !== channel.id;
+        const topicSettingsChanged = topicChannelChanged
           || guildSettings.community.topicDay !== topicDay
           || guildSettings.community.topicHour !== topicHour;
         guildSettings.community.topicChannelId = channel.id;
         guildSettings.community.topicDay = topicDay;
         guildSettings.community.topicHour = topicHour;
         if (topicSettingsChanged) {
-          guildSettings.community.topicLastPostedDate = null;
-          weeklyTopicRetryAt.value = 0;
+          if (topicChannelChanged) guildSettings.community.topicLastPostedDate = null;
+          weeklyTopicScheduler.resetRetry(channel.id);
         }
         saveGuildSettings();
         const weekday = ["日", "月", "火", "水", "木", "金", "土"][guildSettings.community.topicDay];
