@@ -39,6 +39,7 @@ import { getMessageTextForSpeech, markLinksForSpeech } from "./message-speech-fi
 import { splitTextByLanguage } from "./language-segments.js";
 import { formatEndpointStatus, probeEndpoint } from "./engine-health.js";
 import { loadSettings, saveSettings } from "./settings-store.js";
+import { attachLegacyTopicAccessors, migrateCommunityTopics } from "./community-topics.js";
 import { buildSpeechSegments } from "./sound-cues.js";
 
 const config = {
@@ -111,11 +112,7 @@ const defaultSettings = {
   seasonLastAnnouncedDate: null,
   community: {
     managerRoleId: null,
-    topicChannelId: null,
-    topicDay: 0,
-    topicHour: 20,
-    topicIndex: 0,
-    topicLastPostedDate: null,
+    topicSchedules: [],
     customTopics: [],
     recruitmentPanels: {},
     recruitments: {},
@@ -123,6 +120,7 @@ const defaultSettings = {
   },
 };
 const savedSettings = loadSettings(settingsPath);
+const { community: migratedCommunity, migrated: topicsMigrated } = migrateCommunityTopics(savedSettings.community);
 const guildSettings = {
   ...defaultSettings,
   ...savedSettings,
@@ -134,7 +132,7 @@ const guildSettings = {
   seasonEntries: Array.isArray(savedSettings.seasonEntries) ? savedSettings.seasonEntries : [],
   community: {
     ...defaultSettings.community,
-    ...(savedSettings.community && typeof savedSettings.community === "object" && !Array.isArray(savedSettings.community) ? savedSettings.community : {}),
+    ...migratedCommunity,
     customTopics: Array.isArray(savedSettings.community?.customTopics)
       ? savedSettings.community.customTopics.filter((topic) => typeof topic === "string" && topic.trim()).slice(0, 30)
       : [],
@@ -149,6 +147,10 @@ const guildSettings = {
       : {},
   },
 };
+attachLegacyTopicAccessors(guildSettings.community);
+if (topicsMigrated) {
+  saveSettings(settingsPath, { ...savedSettings, community: migratedCommunity });
+}
 if (!["omit", "domain", "keep"].includes(guildSettings.linkSpeechMode)) guildSettings.linkSpeechMode = "omit";
 if (!Number.isInteger(guildSettings.community.topicDay) || guildSettings.community.topicDay < 0 || guildSettings.community.topicDay > 6) guildSettings.community.topicDay = 0;
 if (!Number.isInteger(guildSettings.community.topicHour) || guildSettings.community.topicHour < 0 || guildSettings.community.topicHour > 23) guildSettings.community.topicHour = 20;
