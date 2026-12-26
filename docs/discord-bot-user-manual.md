@@ -113,7 +113,9 @@ Botが別のVCで使用中の場合、接続先を変更できるのはサーバ
 
 独自の話題は最大30件まで登録でき、登録順に投稿されます。独自の話題が1件以上ある間は、Bot内蔵の話題は投稿されません。独自の話題をすべて削除すると、内蔵の話題に戻ります。
 
-週次の自動投稿を止めるには `/community topics-clear` を実行します。投稿先・曜日・時刻の設定が解除され、独自の話題は保存されたままです。再開するには `/community topics` を設定し直してください。
+`/community topics channel:<チャンネル> day:<曜日> hour:<時刻>` で、日本時間の投稿予定を追加・更新します。同じチャンネルの予定だけが更新されます。
+
+`/community topics-list` で予定を確認できます。自動投稿を止めるには `/community topics-clear channel:<チャンネル>` で対象の予定を削除します。独自の話題とほかの予定は保持されます。
 
 ### 内蔵の話題
 
@@ -145,7 +147,7 @@ Botが別のVCで使用中の場合、接続先を変更できるのはサーバ
 ## 8. 権限と設定ロール
 
 - `/community panel` は全メンバーが実行できます。
-- `/community topics`、`/community topics-clear`、`/community prompts` はサーバー管理者か設定ロールが実行できます。
+- `/community topics`、`/community topics-list`、`/community topics-clear`、`/community prompts` はサーバー管理者か設定ロールが実行できます。
 - `/community access role:<ロール>` は管理者が使用ロールを設定します。ロールを省略すると、話題設定は管理者のみになります。
 - `/season` の月間予定の登録は、サーバー管理者か設定ロールが実行できます。通知先の変更は管理者のみです。
 

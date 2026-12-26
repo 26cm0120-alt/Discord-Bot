@@ -12,14 +12,16 @@ const commands = [
       ).setRequired(true))
       .addStringOption((option) => option.setName("text").setDescription("追加する話題（300文字以内）").setMaxLength(300))
       .addIntegerOption((option) => option.setName("index").setDescription("一覧に表示された番号").setMinValue(1).setMaxValue(30)))
-    .addSubcommand((subcommand) => subcommand.setName("topics").setDescription("週1回の話題投稿を設定します")
+    .addSubcommand((subcommand) => subcommand.setName("topics").setDescription("チャンネルの週次話題投稿を追加・更新します")
       .addChannelOption((option) => option.setName("channel").setDescription("話題を投稿するチャンネル").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true))
       .addIntegerOption((option) => option.setName("day").setDescription("曜日（日本時間）").addChoices(
         { name: "日曜日", value: 0 }, { name: "月曜日", value: 1 }, { name: "火曜日", value: 2 }, { name: "水曜日", value: 3 },
         { name: "木曜日", value: 4 }, { name: "金曜日", value: 5 }, { name: "土曜日", value: 6 },
       ).setRequired(true))
       .addIntegerOption((option) => option.setName("hour").setDescription("投稿時刻（日本時間の0〜23時）").setMinValue(0).setMaxValue(23).setRequired(true)))
-    .addSubcommand((subcommand) => subcommand.setName("topics-clear").setDescription("週次話題の自動投稿設定を解除します"))
+    .addSubcommand((subcommand) => subcommand.setName("topics-list").setDescription("週次話題の投稿予定を一覧表示します"))
+    .addSubcommand((subcommand) => subcommand.setName("topics-clear").setDescription("指定チャンネルの週次話題の投稿予定を削除します")
+      .addChannelOption((option) => option.setName("channel").setDescription("予定を削除するチャンネル").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true)))
     .addSubcommand((subcommand) => subcommand.setName("panel").setDescription("このチャンネルに募集作成ボタンを設置します")),
   new SlashCommandBuilder()
     .setName("tournament")

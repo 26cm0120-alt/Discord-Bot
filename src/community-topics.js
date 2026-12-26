@@ -37,17 +37,38 @@ export function migrateCommunityTopics(value) {
   return { community, migrated: hasLegacy };
 }
 
-// 投稿処理とコマンドの移行が済むまで、旧フィールドを先頭の予定に対応させる。
-export function attachLegacyTopicAccessors(community) {
-  for (const [oldKey, newKey] of Object.entries(legacyFields)) {
-    Object.defineProperty(community, oldKey, {
-      configurable: true,
-      get: () => (community.topicSchedules[0] ?? emptySchedule())[newKey],
-      set: (value) => {
-        if (!community.topicSchedules[0]) community.topicSchedules.push(emptySchedule());
-        community.topicSchedules[0][newKey] = value;
-      },
-    });
+// 同じチャンネルの予定を更新するときは、最終投稿日と話題番号を保持する。
+export function upsertTopicSchedule(community, { channelId, day, hour }, topicCount) {
+  const existing = community.topicSchedules.find((schedule) => schedule?.channelId === channelId);
+  if (existing) {
+    const changed = existing.day !== day || existing.hour !== hour;
+    existing.day = day;
+    existing.hour = hour;
+    return { schedule: existing, created: false, changed };
   }
-  return community;
+  const count = Number.isInteger(topicCount) && topicCount > 0 ? topicCount : 1;
+  const active = community.topicSchedules.filter((schedule) => schedule?.channelId);
+  const used = new Set(active.map((schedule) => schedule.topicIndex)
+    .filter((index) => Number.isInteger(index) && index >= 0).map((index) => index % count));
+  let topicIndex = 0;
+  while (topicIndex < count && used.has(topicIndex)) topicIndex += 1;
+  if (topicIndex === count) topicIndex = active.length % count;
+  const schedule = {
+    channelId, day, hour, topicIndex,
+    lastPostedDate: community.topicPostHistory?.[channelId] ?? null,
+  };
+  community.topicSchedules.push(schedule);
+  if (community.topicPostHistory) delete community.topicPostHistory[channelId];
+  return { schedule, created: true, changed: true };
+}
+
+// 削除後に同じ週に再登録しても重複投稿しないよう、最終投稿日を引き継ぐ。
+export function removeTopicSchedule(community, channelId) {
+  const index = community.topicSchedules.findIndex((schedule) => schedule?.channelId === channelId);
+  if (index < 0) return false;
+  const [removed] = community.topicSchedules.splice(index, 1);
+  if (removed.lastPostedDate) {
+    community.topicPostHistory = { ...community.topicPostHistory, [channelId]: removed.lastPostedDate };
+  }
+  return true;
 }

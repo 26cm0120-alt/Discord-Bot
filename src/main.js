@@ -39,7 +39,7 @@ import { getMessageTextForSpeech, markLinksForSpeech } from "./message-speech-fi
 import { splitTextByLanguage } from "./language-segments.js";
 import { formatEndpointStatus, probeEndpoint } from "./engine-health.js";
 import { loadSettings, saveSettings } from "./settings-store.js";
-import { attachLegacyTopicAccessors, migrateCommunityTopics } from "./community-topics.js";
+import { migrateCommunityTopics, removeTopicSchedule, upsertTopicSchedule } from "./community-topics.js";
 import { createWeeklyTopicScheduler } from "./weekly-topic-scheduler.js";
 import { buildSpeechSegments } from "./sound-cues.js";
 
@@ -148,14 +148,16 @@ const guildSettings = {
       : {},
   },
 };
-attachLegacyTopicAccessors(guildSettings.community);
 if (topicsMigrated) {
   saveSettings(settingsPath, { ...savedSettings, community: migratedCommunity });
 }
 if (!["omit", "domain", "keep"].includes(guildSettings.linkSpeechMode)) guildSettings.linkSpeechMode = "omit";
-if (!Number.isInteger(guildSettings.community.topicDay) || guildSettings.community.topicDay < 0 || guildSettings.community.topicDay > 6) guildSettings.community.topicDay = 0;
-if (!Number.isInteger(guildSettings.community.topicHour) || guildSettings.community.topicHour < 0 || guildSettings.community.topicHour > 23) guildSettings.community.topicHour = 20;
-if (!Number.isInteger(guildSettings.community.topicIndex) || guildSettings.community.topicIndex < 0) guildSettings.community.topicIndex = 0;
+for (const schedule of guildSettings.community.topicSchedules) {
+  if (!schedule || typeof schedule !== "object") continue;
+  if (!Number.isInteger(schedule.day) || schedule.day < 0 || schedule.day > 6) schedule.day = 0;
+  if (!Number.isInteger(schedule.hour) || schedule.hour < 0 || schedule.hour > 23) schedule.hour = 20;
+  if (!Number.isInteger(schedule.topicIndex) || schedule.topicIndex < 0) schedule.topicIndex = 0;
+}
 if (typeof guildSettings.community.managerRoleId !== "string") guildSettings.community.managerRoleId = null;
 function saveGuildSettings() {
   delete guildSettings.textChannelIds;
@@ -1626,8 +1628,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
             return;
           }
           topics.splice(index - 1, 1);
-          if (topics.length === 0) guildSettings.community.topicIndex = 0;
-          else guildSettings.community.topicIndex %= topics.length;
+          for (const schedule of guildSettings.community.topicSchedules) {
+            if (schedule) schedule.topicIndex = topics.length ? schedule.topicIndex % topics.length : 0;
+          }
           saveGuildSettings();
           await interaction.reply({ content: `話題 ${index} を削除しました。${topics.length ? `登録中: ${topics.length}件` : "登録話題がなくなったため、Bot内蔵の話題に戻ります。"}` });
           return;
@@ -1651,16 +1654,51 @@ client.on(Events.InteractionCreate, async (interaction) => {
         for (const followup of chunks.slice(1)) await interaction.followUp({ content: followup });
         return;
       }
+      if (subcommand === "topics-list") {
+        if (!hasCommunityAccess(interaction)) {
+          await replyPrivateError(interaction, "週次話題の予定を確認できるのはサーバー管理者または設定された使用ロールのメンバーです。");
+          return;
+        }
+        const schedules = guildSettings.community.topicSchedules.filter((schedule) => schedule?.channelId);
+        if (!schedules.length) {
+          await interaction.reply({ content: "週次話題の投稿予定は登録されていません。" });
+          return;
+        }
+        const weekdays = ["日", "月", "火", "水", "木", "金", "土"];
+        const chunks = [];
+        let chunk = "**週次話題の投稿予定**";
+        for (const schedule of schedules) {
+          const line = `<#${schedule.channelId}> 毎週${weekdays[schedule.day] ?? "?"}曜日 ${schedule.hour}:00（日本時間）`;
+          if (chunk.length + line.length + 1 > 1800) {
+            chunks.push(chunk);
+            chunk = "";
+          }
+          chunk += `${chunk ? "\n" : ""}${line}`;
+        }
+        if (chunk) chunks.push(chunk);
+        await interaction.reply({ content: chunks[0], allowedMentions: { parse: [] } });
+        for (const followup of chunks.slice(1)) await interaction.followUp({ content: followup, allowedMentions: { parse: [] } });
+        return;
+      }
       if (subcommand === "topics-clear") {
         if (!hasCommunityAccess(interaction)) {
           await replyPrivateError(interaction, "週次話題の設定を解除できるのはサーバー管理者または設定された使用ロールのメンバーです。");
           return;
         }
-        guildSettings.community.topicChannelId = null;
-        guildSettings.community.topicLastPostedDate = null;
+        const channel = interaction.options.getChannel("channel");
+        if (!channel?.isTextBased() || channel.guildId !== config.guildId) {
+          await replyPrivateError(interaction, "予定を削除するサーバー内のテキストチャンネルを指定してください。");
+          return;
+        }
+        if (!removeTopicSchedule(guildSettings.community, channel.id)) {
+          await replyPrivateError(interaction, "指定チャンネルの週次話題は登録されていません。");
+          return;
+        }
+        weeklyTopicScheduler.resetRetry(channel.id);
         saveGuildSettings();
         await interaction.reply({
-          content: "週次話題の自動投稿を停止しました。登録済みの独自話題は保存されています。再開するには `/community topics` を設定してください。",        });
+          content: `${channel} の週次話題の投稿予定を削除しました。共有の話題は保持されています。`,
+        });
         return;
       }
       if (subcommand === "topics") {
@@ -1675,22 +1713,17 @@ client.on(Events.InteractionCreate, async (interaction) => {
         }
         const topicDay = interaction.options.getInteger("day", true);
         const topicHour = interaction.options.getInteger("hour", true);
-        const topicChannelChanged = guildSettings.community.topicChannelId !== channel.id;
-        const topicSettingsChanged = topicChannelChanged
-          || guildSettings.community.topicDay !== topicDay
-          || guildSettings.community.topicHour !== topicHour;
-        guildSettings.community.topicChannelId = channel.id;
-        guildSettings.community.topicDay = topicDay;
-        guildSettings.community.topicHour = topicHour;
-        if (topicSettingsChanged) {
-          if (topicChannelChanged) guildSettings.community.topicLastPostedDate = null;
-          weeklyTopicScheduler.resetRetry(channel.id);
-        }
+        const topicCount = guildSettings.community.customTopics.length || weeklyTopics.length;
+        const { created, changed } = upsertTopicSchedule(guildSettings.community, {
+          channelId: channel.id, day: topicDay, hour: topicHour,
+        }, topicCount);
+        if (changed) weeklyTopicScheduler.resetRetry(channel.id);
         saveGuildSettings();
-        const weekday = ["日", "月", "火", "水", "木", "金", "土"][guildSettings.community.topicDay];
+        const weekday = ["日", "月", "火", "水", "木", "金", "土"][topicDay];
         await interaction.reply({
-          content: `毎週${weekday}曜日 ${guildSettings.community.topicHour}:00（日本時間）に、${channel} へ話題を投稿します。`,        });
-        if (topicSettingsChanged) void announceWeeklyTopicIfDue();
+          content: `${channel} の予定を${created ? "追加" : "更新"}しました。毎週${weekday}曜日 ${topicHour}:00（日本時間）に話題を投稿します。`,
+        });
+        if (changed) void announceWeeklyTopicIfDue();
         return;
       }
       if (subcommand === "panel") {
@@ -1747,7 +1780,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
           "`/dict add|remove|list` — 読み方辞書。読み上げ対象は `/join` を実行した聞き専チャンネルと、Botが接続中のVCチャットです。",
           "`/birthday set month day [channel]` — 誕生日とお祝い投稿先を登録。`/birthday list` — 一覧。`/birthday remove` — 自分の登録を削除。投稿は日本時間の日付が変わった後に行われます。",
           "`/season` — 今月のローテーションを表示。`/season year month schedule` — 月間予定を登録（管理者・設定ロール）。通知先の変更は管理者のみです。",
-          "`/community access role:<ロール>` — 話題設定ロールを指定（管理者）。`/community topics` — 週1回の投稿先・時刻を設定。`/community topics-clear` — 自動投稿を停止。`/community prompts` — 投稿する話題を追加・一覧・削除。`/community panel` — 募集ボタンを設置（全メンバー）。話題設定・管理は管理者と設定ロールが使えます。",
+          "`/community access role:<ロール>` — 話題設定ロールを指定（管理者）。`/community topics` — チャンネルごとの投稿先・時刻を追加・更新。`/community topics-list` — 予定を一覧表示。`/community topics-clear channel:<チャンネル>` — 指定予定を削除。`/community prompts` — 共有する話題を追加・一覧・削除。`/community panel` — 募集ボタンを設置（全メンバー）。話題設定・管理は管理者と設定ロールが使えます。",
           "設置されたボタンから募集を作成でき、参加者は参加ボタンで参加・取り消しを表明できます。",
           "`/setting` — 入退室通知とURL読み上げの設定（管理者）。",
         ].join("\n"),

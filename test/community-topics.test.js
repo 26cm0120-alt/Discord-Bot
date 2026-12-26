@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { attachLegacyTopicAccessors, migrateCommunityTopics } from "../src/community-topics.js";
+import { migrateCommunityTopics, removeTopicSchedule, upsertTopicSchedule } from "../src/community-topics.js";
+import { isWeeklyTopicDue } from "../src/weekly-topic-scheduler.js";
 import { loadSettings, saveSettings } from "../src/settings-store.js";
 
 test("旧形式の予定と共有話題を引き継ぐ", () => {
@@ -42,20 +43,29 @@ test("停止中の旧設定も話題番号を含めて保持する", () => {
   assert.deepEqual(community.customTopics, ["話題"]);
 });
 
-test("移行後も既存の投稿処理とコマンドの更新を予定に反映する", () => {
-  const { community } = migrateCommunityTopics({
-    topicChannelId: "first", topicDay: 0, topicHour: 21, topicLastPostedDate: null, topicIndex: 1,
-  });
-  attachLegacyTopicAccessors(community);
-  assert.equal(community.topicChannelId, "first");
-  community.topicLastPostedDate = "2026-12-20";
-  community.topicIndex = 2;
-  community.topicChannelId = "updated";
-  const saved = JSON.parse(JSON.stringify(community));
-  assert.deepEqual(saved.topicSchedules, [
-    { channelId: "updated", day: 0, hour: 21, lastPostedDate: "2026-12-20", topicIndex: 2 },
-  ]);
-  assert.equal(Object.hasOwn(saved, "topicChannelId"), false);
+test("予定を追加・更新しても他の予定と投稿履歴を保持する", () => {
+  const { community } = migrateCommunityTopics({ topicChannelId: "first", topicDay: 0, topicHour: 21, topicLastPostedDate: "2026-12-20", topicIndex: 2 });
+  const second = upsertTopicSchedule(community, { channelId: "second", day: 6, hour: 21 }, 4);
+  assert.equal(second.created, true);
+  assert.equal(second.schedule.topicIndex, 0);
+  const update = upsertTopicSchedule(community, { channelId: "first", day: 1, hour: 20 }, 4);
+  assert.equal(update.created, false);
+  assert.equal(update.changed, true);
+  assert.deepEqual(community.topicSchedules[0], { channelId: "first", day: 1, hour: 20, lastPostedDate: "2026-12-20", topicIndex: 2 });
+  assert.equal(community.topicSchedules[1].channelId, "second");
+  assert.equal(upsertTopicSchedule(community, { channelId: "first", day: 1, hour: 20 }, 4).changed, false);
+});
+
+test("予定を削除して再登録しても同じ週の投稿を繰り返さない", () => {
+  const { community } = migrateCommunityTopics({ topicChannelId: "first", topicDay: 0, topicHour: 21, topicLastPostedDate: "2026-12-20", topicIndex: 2 });
+  upsertTopicSchedule(community, { channelId: "second", day: 6, hour: 21 }, 4);
+  assert.equal(removeTopicSchedule(community, "first"), true);
+  assert.equal(removeTopicSchedule(community, "first"), false);
+  assert.equal(community.topicSchedules.length, 1);
+  const { schedule } = upsertTopicSchedule(community, { channelId: "first", day: 0, hour: 21 }, 4);
+  assert.equal(schedule.lastPostedDate, "2026-12-20");
+  assert.equal(isWeeklyTopicDue(schedule, community.topicSchedules, { year: 2026, month: 12, day: 20, weekday: 0, hour: 22 }), false);
+  assert.equal(isWeeklyTopicDue(schedule, community.topicSchedules, { year: 2026, month: 12, day: 27, weekday: 0, hour: 21 }), true);
 });
 
 test("既存の複数予定を再移行で変更しない", () => {
@@ -73,10 +83,9 @@ test("新旧設定が矛盾する場合は移行を停止する", () => {
 
 test("設定がない場合は空の予定から始められる", () => {
   const { community, migrated } = migrateCommunityTopics(undefined);
-  attachLegacyTopicAccessors(community);
   assert.equal(migrated, false);
   assert.deepEqual(community.topicSchedules, []);
-  community.topicChannelId = "new";
+  upsertTopicSchedule(community, { channelId: "new", day: 0, hour: 20 }, 3);
   assert.equal(community.topicSchedules[0].channelId, "new");
 });
 
