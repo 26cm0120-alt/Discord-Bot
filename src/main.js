@@ -1171,7 +1171,7 @@ const weeklyTopicScheduler = createWeeklyTopicScheduler({
     }
     await channel.send({
       embeds: [new EmbedBuilder()
-        .setTitle("今週のゲーム話題")
+        .setTitle("今週の話題")
         .setDescription(topic)
         .setColor(0x5865f2)
         .setFooter({ text: "答えやすい範囲でどうぞ。返信で気軽に話してください。" })],
@@ -1180,7 +1180,7 @@ const weeklyTopicScheduler = createWeeklyTopicScheduler({
   },
   save: saveGuildSettings,
   onPosted: (channelId, date) => console.info(JSON.stringify({ event: "weekly_topic_posted", date, channelId })),
-  onError: (error) => console.error("今週のゲーム話題を投稿できませんでした:", error.message),
+  onError: (error) => console.error("今週の話題を投稿できませんでした:", error.message),
 });
 
 async function announceWeeklyTopicIfDue() {
